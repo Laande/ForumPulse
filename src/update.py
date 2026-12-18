@@ -6,6 +6,10 @@ from src.utils import get_channel
 from src.config import BATCH_SIZE, ARCHIVED_THREADS_LIMIT
 
 
+ARCHIVED_PAGE_SIZE = 100
+ARCHIVED_REQUEST_DELAY = 0.5
+
+
 async def forum_update(bot: discord.Client):
     server_ids = await db.get_servers()
     for i in range(0, len(server_ids), BATCH_SIZE):
@@ -40,8 +44,13 @@ async def process_server(server_id: int, bot: discord.Client) -> int:
             if await update_post(post_id, bot):
                 unarchived_threads += 1
 
+    scanned_forums = set()
+
     forums = await db.get_forums_for_server(server_id)
     for forum_id in forums:
+        if forum_id in scanned_forums:
+            continue
+        scanned_forums.add(forum_id)
         channel = bot.get_channel(forum_id)
         if channel:
             unarchived_threads += await update_forum(channel, bot, already_check)
@@ -50,23 +59,39 @@ async def process_server(server_id: int, bot: discord.Client) -> int:
     for category_id in categories:
         channel = bot.get_channel(category_id)
         if channel:
-            unarchived_threads += await update_category(channel, bot, already_check)
+            unarchived_threads += await update_category(channel, bot, already_check, scanned_forums)
 
     return unarchived_threads
 
 
-async def update_category(category: discord.CategoryChannel, bot: discord.Client, already_check: set) -> int:
+async def update_category(category: discord.CategoryChannel, bot: discord.Client, already_check: set, scanned_forums: set) -> int:
     count = 0
     for channel in category.channels:
-        if isinstance(channel, discord.ForumChannel):
+        if isinstance(channel, discord.ForumChannel) and channel.id not in scanned_forums:
+            scanned_forums.add(channel.id)
             count += await update_forum(channel, bot, already_check)
     return count
 
 
 async def update_forum(forum: discord.ForumChannel, bot: discord.Client, already_check: set) -> int:
     count = 0
-    try:
-        async for thread in forum.archived_threads(limit=ARCHIVED_THREADS_LIMIT):
+    seen = 0
+    before = None
+    while ARCHIVED_THREADS_LIMIT is None or seen < ARCHIVED_THREADS_LIMIT:
+        page_limit = ARCHIVED_PAGE_SIZE
+        if ARCHIVED_THREADS_LIMIT is not None:
+            page_limit = min(page_limit, ARCHIVED_THREADS_LIMIT - seen)
+        kwargs = {"limit": page_limit}
+        if before is not None:
+            kwargs["before"] = before
+        try:
+            page = [thread async for thread in forum.archived_threads(**kwargs)]
+        except discord.errors.Forbidden:
+            break
+        if not page:
+            break
+        seen += len(page)
+        for thread in page:
             if thread.id not in already_check:
                 already_check.add(thread.id)
                 if thread.archived:
@@ -75,8 +100,10 @@ async def update_forum(forum: discord.ForumChannel, bot: discord.Client, already
                         count += 1
                     except (discord.errors.NotFound, discord.errors.Forbidden):
                         pass
-    except discord.errors.Forbidden:
-        pass
+        if len(page) < page_limit:
+            break
+        before = page[-1].archive_timestamp
+        await asyncio.sleep(ARCHIVED_REQUEST_DELAY)
     return count
 
 
