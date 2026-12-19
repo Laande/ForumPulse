@@ -68,7 +68,7 @@ class MyBot(discord.Client):
             if await self.is_thread_monitored(after):
                 try:
                     await after.edit(archived=False)
-                except discord.Forbidden:
+                except discord.HTTPException:
                     pass
 
 

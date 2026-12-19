@@ -6,6 +6,7 @@ from src.config import BATCH_SIZE, ARCHIVED_THREADS_LIMIT
 
 
 ARCHIVED_PAGE_SIZE = 100
+MAX_ACTIVE_THREADS_ERROR = 160006
 
 
 async def forum_update(bot: discord.Client) -> int:
@@ -108,8 +109,10 @@ async def update_forum(forum: discord.ForumChannel, bot: discord.Client, already
                     try:
                         await thread.edit(archived=False)
                         count += 1
-                    except (discord.errors.NotFound, discord.errors.Forbidden):
-                        pass
+                    except discord.HTTPException as e:
+                        if e.code == MAX_ACTIVE_THREADS_ERROR:
+                            return count
+                        continue
         if len(page) < page_limit:
             break
         before = page[-1].archive_timestamp
@@ -122,7 +125,7 @@ async def update_post(thread_id: int, bot: discord.Client) -> bool:
         if thread.archived:
             await thread.edit(archived=False)
             return True
-    except (discord.errors.NotFound, discord.errors.Forbidden):
+    except discord.HTTPException:
         pass
     return False
 
