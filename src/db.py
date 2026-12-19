@@ -11,6 +11,9 @@ async def setup():
                             category_type TEXT,
                             item_id INTEGER,
                             FOREIGN KEY(server_id) REFERENCES servers(server_id))''')
+        await db.execute('''CREATE TABLE IF NOT EXISTS stats (
+                            key TEXT PRIMARY KEY,
+                            value TEXT)''')
         await db.commit()
 
 
@@ -96,3 +99,16 @@ async def list_channels_for_server(server_id: int):
     async with aiosqlite.connect(DATABASE) as db:
         async with db.execute("SELECT item_id, category_type FROM categories WHERE server_id = ?", (server_id,)) as cursor:
             return await cursor.fetchall()
+
+
+async def get_stat(key: str):
+    async with aiosqlite.connect(DATABASE) as db:
+        async with db.execute("SELECT value FROM stats WHERE key = ?", (key,)) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
+
+async def set_stat(key: str, value: str):
+    async with aiosqlite.connect(DATABASE) as db:
+        await db.execute("INSERT OR REPLACE INTO stats (key, value) VALUES (?, ?)", (key, value))
+        await db.commit()

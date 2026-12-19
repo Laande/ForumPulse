@@ -1,7 +1,6 @@
 import time
 import discord
 from discord import app_commands
-from discord.ext import tasks
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
@@ -18,6 +17,7 @@ class MyBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.scheduler = AsyncIOScheduler()
         self.ready = False
+        self.monitored_count = 0
 
     async def on_ready(self):
         if self.ready:
@@ -26,9 +26,12 @@ class MyBot(discord.Client):
         print(f'Connected as {self.user}')
         await self.tree.sync()
         await db.setup()
+
+        saved_count = await db.get_stat("monitored_count")
+        self.monitored_count = int(saved_count) if saved_count is not None else 0
+        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=f"over {self.monitored_count} posts"))
         
         self.start_scheduler()
-        self.update_bot_status.start()
     
     def start_scheduler(self):
         self.scheduler.add_job(update.forum_update, CronTrigger(hour=0, minute=0, second=0), args=[self])
@@ -47,12 +50,6 @@ class MyBot(discord.Client):
         if guild_log := bot.get_guild(BOT_GUILD_ID):
             if channel_log := guild_log.get_channel(SERVER_CHANNEL_ID):
                 await channel_log.send(f"❌ Removed from server: **{guild.name}** (ID: {guild.id})")
-    
-    @tasks.loop(hours=24)
-    async def update_bot_status(self):
-        await self.wait_until_ready()
-        post_set = await update.get_monitored_posts(self)
-        await self.change_presence(activity=discord.Activity(type=discord.ActivityType.watching, name=f"over {len(post_set)} posts"))
     
     async def is_thread_monitored(self, thread: discord.Thread) -> bool:
         guild_id = thread.guild.id
@@ -242,7 +239,7 @@ async def server_stats(interaction: discord.Interaction):
     await interaction.response.defer()
     guilds = await db.get_servers()
     total_guild = len(guilds)
-    total_thread = len(await update.get_monitored_posts(bot))
+    total_thread = bot.monitored_count
     
     embeds = []
     current_embed = discord.Embed(title="📊 Bot Statistics", color=discord.Color.blue())
